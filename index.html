@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/>
+<title>Frenchie Dreams — Straight Sprint Racer</title>
+<style>
+  :root{
+    --bg:#071126; --panel:rgba(255,255,255,0.06);
+    --accent:#ff6ea9; --accent2:#34c3ff; --white:#fff;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Arial;background:var(--bg);-webkit-font-smoothing:antialiased}
+  #wrap{height:100vh;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box}
+  canvas{border-radius:14px;display:block;width:100%;max-width:940px;height:calc(100vh - 120px);background:linear-gradient(180deg,#87CEEB,#70dba3)}
+  .ui{position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;align-items:center}
+  .topbar{width:100%;max-width:940px;display:flex;justify-content:space-between;padding:12px;box-sizing:border-box;pointer-events:auto}
+  .panel{background:var(--panel);padding:10px 14px;border-radius:12px;color:var(--white);pointer-events:auto;backdrop-filter:blur(6px)}
+  .center{display:flex;flex-direction:column;gap:10px;align-items:center;pointer-events:auto}
+  .btn{height:76px;width:76px;border-radius:14px;background:rgba(255,255,255,0.06);display:grid;place-items:center;font-weight:800;color:var(--white);box-shadow:0 10px 30px rgba(0,0,0,.35);touch-action:none;user-select:none}
+  .btn.small{height:56px;width:56px;border-radius:12px}
+  .big{padding:12px 18px;border-radius:14px;background:linear-gradient(120deg,var(--accent),var(--accent2));color:#fff;font-weight:900;border:0}
+  .controls{position:fixed;bottom:18px;left:0;right:0;display:flex;justify-content:space-between;padding:0 14px;pointer-events:auto;max-width:940px;margin:0 auto}
+  .leftControls,.rightControls{display:flex;gap:12px}
+  .hudRow{display:flex;gap:10px;align-items:center}
+  .progressWrap{width:220px;height:12px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden}
+  .progress{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0%}
+  .hint{font-size:13px;opacity:.95}
+  @media (max-width:480px){
+    .btn{height:64px;width:64px}
+    .btn.small{height:46px;width:46px}
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="900" height="1600" aria-label="Frenchie sprint racer"></canvas>
+
+  <div class="ui" id="ui">
+    <div class="topbar">
+      <div class="panel hudRow">
+        <div><strong id="position">1 / 4</strong></div>
+        <div style="margin-left:10px;font-size:13px;opacity:.95">Dist: <span id="distance">0</span>m</div>
+      </div>
+      <div class="panel" style="text-align:center">
+        <div style="font-weight:900">Frenchie Dreams — Sprint</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+          <div class="progressWrap"><div id="progress" class="progress"></div></div>
+          <div class="hint" id="statusHint">Tap Start</div>
+        </div>
+      </div>
+      <div class="panel hudRow">
+        <div style="font-size:13px">Speed: <span id="speed">0</span> km/h</div>
+        <div style="margin-left:8px;font-size:13px">Boost: <span id="boost">0</span></div>
+      </div>
+    </div>
+
+    <div class="center" id="centerUI">
+      <div id="splash" class="panel center">
+        <h2 style="margin:2px;color:var(--accent)">Frenchie Dreams — Sprint</h2>
+        <div class="hint" style="max-width:340px">One direction: sprint to the finish. Large touch areas steer; hold BOOST to surge. Tilt available (enable on prompt).</div>
+        <div style="display:flex;gap:10px;margin-top:8px">
+          <button id="startBtn" class="big">Tap to Start</button>
+          <button id="tiltBtn" class="btn small">Tilt</button>
+        </div>
+        <div style="font-size:12px;opacity:.9;margin-top:6px">Controls: Hold left/right side to steer — press BOOST for surge. On desktop use arrow keys and space.</div>
+      </div>
+
+      <div id="finishUI" class="panel center" style="display:none">
+        <h2 id="finishTitle">Finished!</h2>
+        <div id="finishText" style="font-weight:700"></div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button id="restartBtn" class="big">Play Again</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="leftControls" style="align-items:center">
+        <div id="leftBtn" class="btn small">◀</div>
+        <div id="rightBtn" class="btn small">▶</div>
+      </div>
+      <div class="rightControls" style="align-items:center">
+        <div id="boostBtn" class="btn">BOOST</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* Single-file straight-sprint racer
+   - Mobile-first: large touch zones, tilt support (permission), simple controls.
+   - Perspective road (pseudo-3D) for realism; objects scale with distance.
+   - Player steers laterally, speed forward always; Boost pads and Cones exist.
+   - No external assets. Paste into index.html and host with GitHub Pages.
+*/
+
+// Canvas + scaling
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d', { alpha: false });
+const BASE_W = canvas.width, BASE_H = canvas.height;
+let cssW = 0, cssH = 0;
+
+function fitCanvas(){
+  // Fit to viewport while preserving aspect
+  const maxW = Math.min(window.innerWidth - 12, 940);
+  const maxH = Math.max(window.innerHeight - 120, 300);
+  let cw = maxW, ch = Math.round(cw * (BASE_H/BASE_W));
+  if(ch > maxH){ ch = maxH; cw = Math.round(ch * (BASE_W/BASE_H)); }
+  canvas.style.width = cw + 'px';
+  canvas.style.height = ch + 'px';
+  cssW = cw; cssH = ch;
+}
+window.addEventListener('resize', fitCanvas);
+fitCanvas();
+
+// WebAudio simple beeps
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+function ensureAudio(){ if(!audioCtx) audioCtx = new AudioCtx(); }
+function beep(freq=440, t=0.06, vol=0.08){
+  try{
+    ensureAudio();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    g.gain.value = vol;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start();
+    o.stop(audioCtx.currentTime + t);
+  }catch(e){}
+}
+
+// ---------- Game constants ----------
+const FINISH_M = 900;         // finish distance in meters (straight)
+const VIEW_DISTANCE = 1200;   // how far ahead we render (meters)
+const LANE_HALF_M = 6;        // lateral limits in meters (so full track ~12m)
+const TRACK_PX_HALF = BASE_W * 0.36; // used for projection
+const MAX_RACERS = 4;         // player + bots
+
+// Convert meters ahead to screen Y using perspective curve
+function projectY(distAhead){
+  // distAhead in meters: 0 = player position, positive => ahead
+  // we'll map 0..VIEW_DISTANCE to bottom..top of canvas
+  // use nonlinear curve for depth (quadratic)
+  const t = clamp(distAhead / VIEW_DISTANCE, 0, 1);
+  // top fraction: near 1 -> top, near 0 -> bottom
+  const screenFactor = 1 - Math.pow(t, 0.65);
+  return screenFactor * BASE_H;
+}
+function projectScale(distAhead){
+  const t = clamp(distAhead / VIEW_DISTANCE, 0, 1);
+  return clamp(1 - 0.7 * t, 0.12, 1);
+}
+function projectX(lateralMeters, scale){
+  // lateralMeters in [-LANE_HALF_M, LANE_HALF_M]
+  // map to screen X around center
+  const centerX = BASE_W/2;
+  return centerX + (lateralMeters / LANE_HALF_M) * TRACK_PX_HALF * scale;
+}
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+function rand(a,b){ return a + Math.random()*(b-a); }
+
+// ---------- Racer class ----------
+class Racer {
+  constructor(name, color, xMeters, ai=true){
+    this.name = name;
+    this.color = color;
+    this.x = xMeters;     // lateral position in meters (center = 0)
+    this.y = 0;           // forward progress in meters
+    this.speed = rand(8.0, 11.0); // m per 'tick' baseline (will scale with dt)
+    this.boost = 0;       // boost energy available (for speed surge)
+    this.ai = ai;
+    this.finished = false;
+    this.finishTime = 0;
+    this.coins = 0;
+  }
+  update(dt, input){
+    if(this.finished) return;
+    if(this.ai){
+      // Simple AI: maintain a target speed with slight noise, steer to avoid cones (rudimentary)
+      // lateral wobble
+      this.x += Math.sin(performance.now()/600 + this.y*0.02) * 0.03 * dt;
+      // speed small variations
+      this.speed += rand(-0.02, 0.03) * dt;
+      this.speed = clamp(this.speed, 7.0, 12.5);
+      // occasional AI boost
+      if(Math.random() < 0.0015) this.boost = clamp(this.boost + 1.5, 0, 5);
+    } else {
+      // player input: input.steer (-1..1), input.boost boolean
+      const steerPower = 0.12; // lateral acceleration meters per tick
+      this.x += input.steer * steerPower * dt;
+      // apply some lateral damping
+      this.x *= Math.pow(0.92, dt);
+      // player boost handling
+      if(input.boost && playerEnergy > 6){
+        this.boost += 0.45 * dt;          // gain speed
+        playerEnergy = Math.max(0, playerEnergy - 3.6 * dt);
+      } else {
+        // slow decay
+        this.boost = Math.max(0, this.boost - 0.06 * dt);
+        playerEnergy = Math.min(100, playerEnergy + 0.25 * dt);
+      }
+      // cap lateral
+      this.x = clamp(this.x, -LANE_HALF_M+0.3, LANE_HALF_M-0.3);
+      // speed base is influenced by boost
+      this.speed = 10.0 + this.boost * 2.4; // base 10 m/step, boosted up
+    }
+
+    // forward movement
+    this.y += this.speed * dt;
+
+    // finish handling
+    if(this.y >= FINISH_M){
+      this.finished = true;
+      this.finishTime = performance.now();
+    }
+  }
+  draw(ctx, distAhead){
+    // distAhead = this.y - player.y
+    const scale = projectScale(distAhead);
+    const sx = projectX(this.x, scale);
+    const sy = projectY(distAhead);
+
+    // skip draw if off-screen
+    if(sy < -80 || sy > BASE_H + 80) return;
+
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 18*scale, 22*scale, 9*scale, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    // kart body
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(scale, scale);
+    // body
+    ctx.fillStyle = this.color;
+    roundRect(ctx, -20, -12, 40, 24, 8);
+    ctx.fill();
+    // seat
+    ctx.fillStyle = '#fff';
+    roundRect(ctx, -8, -8, 16, 12, 4); ctx.fill();
+    // frenchie head
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.ellipse(14, -6, 9, 9, 0, 0, Math.PI*2); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(12, -8, 2, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(16, -8, 2, 0, Math.PI*2); ctx.fill();
+    // ears
+    ctx.fillStyle = '#f0c'; ctx.beginPath(); ctx.moveTo(8,-10); ctx.lineTo(10,-20); ctx.lineTo(14,-10); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(14,-10); ctx.lineTo(18,-20); ctx.lineTo(22,-10); ctx.fill();
+    // nose
+    ctx.fillStyle = '#333'; ctx.beginPath(); ctx.arc(14, -3, 2, 0, Math.PI*2); ctx.fill();
+    // wheels
+    ctx.fillStyle = '#222'; ctx.beginPath(); ctx.ellipse(-12, 14, 7, 7, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(12, 14, 7, 7, 0, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+
+    // small name label
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.font = `${12*scale}px system-ui`;
+    ctx.textAlign = 'center';
+    ctx.fillText(this.name, sx, sy + 36 * scale);
+  }
+}
+
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+// ---------- Objects: BoostPads and Cones ----------
+class BoostPad {
+  constructor(dist, x){ this.dist = dist; this.x = x; this.used = false; }
+  draw(ctx, distAhead){
+    const scale = projectScale(distAhead);
+    const sx = projectX(this.x, scale);
+    const sy = projectY(distAhead);
+    if(sy < -60 || sy > BASE_H + 60) return;
+    // pad base
+    ctx.fillStyle = this.used ? 'rgba(255,200,80,0.35)' : 'rgba(255,200,80,0.95)';
+    roundRect(ctx, sx-28*scale, sy + 6*scale, 56*scale, 10*scale, 6*scale);
+    ctx.fill();
+    ctx.fillStyle = '#333';
+    ctx.font = `${10*scale}px system-ui`;
+    ctx.textAlign = 'center';
+    ctx.fillText('BOOST', sx, sy + 14*scale);
+  }
+}
+class Cone {
+  constructor(dist,x){ this.dist = dist; this.x = x; this.hit=false; }
+  draw(ctx, distAhead){
+    const scale = projectScale(distAhead);
+    const sx = projectX(this.x, scale);
+    const sy = projectY(distAhead);
+    if(sy < -60 || sy > BASE_H + 60) return;
+    ctx.fillStyle = '#ff6600';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 6*scale);
+    ctx.lineTo(sx - 10*scale, sy + 14*scale);
+    ctx.lineTo(sx + 10*scale, sy + 14*scale);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#333';
+    ctx.fillRect(sx - 12*scale, sy + 14*scale, 24*scale, 4*scale);
+  }
+}
+
+// ---------- Game state ----------
+let player, bots = [], objects = [], finishers = [];
+let playerEnergy = 100; // boost battery shown on HUD
+const NUM_BOTS = 3;
+const BOOST_PAD_INTERVAL = 220; // meters
+const CONE_CHANCE_PER_10M = 0.18; // probability per 10m to spawn a cone
+let running=false, raceStart=0, lastTime=0;
+
+// Setup race (spawn pads & cones & racers)
+function setupRace(){
+  player = new Racer('You', '#ffb6e6', 0, false);
+  bots = [];
+  const colors = ['#ffd27a','#aee8ff','#c6ffb3'];
+  for(let i=0;i<NUM_BOTS;i++){
+    const b = new Racer('Rival'+(i+1), colors[i%colors.length], (i-1.4)*2.6, true);
+    b.y = rand(0, -3); // tiny stagger
+    b.speed = rand(9.0, 11.2);
+    bots.push(b);
+  }
+  // objects
+  objects = [];
+  for(let d=80; d < FINISH_M; d += BOOST_PAD_INTERVAL){
+    objects.push(new BoostPad(d, rand(-LANE_HALF_M+1, LANE_HALF_M-1)));
+  }
+  // cones scattered every 10m with some chance
+  for(let d=40; d<FINISH_M; d+=10){
+    if(Math.random() < CONE_CHANCE_PER_10M){
+      objects.push(new Cone(d, rand(-LANE_HALF_M+0.6, LANE_HALF_M-0.6)));
+    }
+  }
+  finishers = [];
+  running = false;
+  playerEnergy = 100;
+  updateHUD();
+  showSplash(true);
+  drawFrame(); // initial draw
+}
+
+// ---------- Input (touch & keyboard & tilt) ----------
+let input = { steer: 0, boost: false };
+let activePointers = {}; // pointerId -> {x}
+const leftZoneX = () => cssW * 0.4;
+const rightZoneX = () => cssW * 0.6;
+
+function onPointerDown(e){
+  // allow both mouse and touch via pointer events
+  const rect = canvas.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  activePointers[e.pointerId] = {x: px};
+  handlePointers();
+  e.target.setPointerCapture && e.target.setPointerCapture(e.pointerId);
+}
+function onPointerMove(e){
+  if(!(e.pointerId in activePointers)) return;
+  const rect = canvas.getBoundingClientRect();
+  activePointers[e.pointerId].x = e.clientX - rect.left;
+  handlePointers();
+}
+function onPointerUp(e){
+  delete activePointers[e.pointerId];
+  handlePointers();
+}
+
+function handlePointers(){
+  // compute steering target from all active pointers
+  // rule: if any pointer on left area -> steer left; any pointer on right -> steer right.
+  // if a pointer drags horizontally we translate more granularly.
+  let steer = 0;
+  for(const k in activePointers){
+    const px = activePointers[k].x;
+    if(px < leftZoneX()) steer -= 1;
+    else if(px > rightZoneX()) steer += 1;
+    else {
+      // middle area: map relative position to steer [-1..1]
+      const rel = (px - cssW/2) / (cssW/2);
+      steer += clamp(rel, -1, 1);
+    }
+  }
+  // combine, then scale
+  if(Object.keys(activePointers).length === 0) steer = 0;
+  input.steer = clamp(steer, -1, 1);
+}
+
+// bind pointer events to the whole window so touches anywhere work nicely
+window.addEventListener('pointerdown', onPointerDown);
+window.addEventListener('pointermove', onPointerMove);
+window.addEventListener('pointerup', onPointerUp);
+window.addEventListener('pointercancel', onPointerUp);
+
+// Buttons
+document.getElementById('leftBtn').addEventListener('touchstart', e=>{ e.preventDefault(); input.steer = -1; }, {passive:false});
+document.getElementById('leftBtn').addEventListener('touchend', e=>{ input.steer = 0; }, {passive:false});
+document.getElementById('rightBtn').addEventListener('touchstart', e=>{ e.preventDefault(); input.steer = 1; }, {passive:false});
+document.getElementById('rightBtn').addEventListener('touchend', e=>{ input.steer = 0; }, {passive:false});
+
+document.getElementById('boostBtn').addEventListener('touchstart', e=>{ e.preventDefault(); input.boost = true; }, {passive:false});
+document.getElementById('boostBtn').addEventListener('touchend', e=>{ input.boost = false; }, {passive:false});
+
+// keyboard
+window.addEventListener('keydown', e=>{
+  if(e.key === 'ArrowLeft') input.steer = -1;
+  if(e.key === 'ArrowRight') input.steer = 1;
+  if(e.key === ' ') input.boost = true;
+  if(e.key === 'Enter' && !running) startRace();
+});
+window.addEventListener('keyup', e=>{
+  if(e.key === 'ArrowLeft' || e.key === 'ArrowRight') input.steer = 0;
+  if(e.key === ' ') input.boost = false;
+});
+
+// tilt button (permission)
+document.getElementById('tiltBtn').addEventListener('click', async ()=>{
+  if(typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function'){
+    try{
+      const p = await DeviceOrientationEvent.requestPermission();
+      if(p === 'granted'){ enableTilt(); document.getElementById('statusHint').textContent = 'Tilt enabled'; }
+    }catch(e){
+      console.warn('tilt permission denied', e);
+    }
+  } else { enableTilt(); document.getElementById('statusHint').textContent = 'Tilt enabled'; }
+});
+function enableTilt(){
+  let smoothing = 0.15;
+  let lastGamma = 0;
+  window.addEventListener('deviceorientation', (ev)=>{
+    const g = ev.gamma || 0;
+    // map gamma (-45..45) to steer -1..1
+    let target = clamp(g/25, -1, 1);
+    // smooth
+    lastGamma = lastGamma * (1-smoothing) + target * smoothing;
+    input.steer = lastGamma;
+  });
+}
+
+// ---------- Race control ----------
+document.getElementById('startBtn').addEventListener('click', ()=>{
+  ensureAudio(); beep(660,0.08,0.12);
+  startRace();
+});
+document.getElementById('restartBtn').addEventListener('click', ()=>{ setupRace(); });
+
+// start race
+function startRace(){
+  running = true;
+  raceStart = performance.now();
+  lastTime = performance.now();
+  // reset players
+  player.y = 0; player.boost = 0; playerEnergy = 100;
+  for(let i=0;i<bots.length;i++){
+    bots[i].y = rand(-6, 6);
+    bots[i].finished = false;
+    bots[i].boost = 0;
+  }
+  finishers = [];
+  updateHUD();
+  requestAnimationFrame(loop);
+}
+
+// ---------- collisions / interactions ----------
+function handleObjectInteractions(dt){
+  // check objects relative to player
+  for(const obj of objects){
+    // skip used boostpads
+    if(obj instanceof BoostPad && obj.used) continue;
+    // distance difference
+    const dPlayer = obj.dist - player.y;
+    // if within collision window
+    if(dPlayer > -4 && dPlayer < 6){ // near-passing
+      const lateralGap = Math.abs(obj.x - player.x);
+      if(obj instanceof BoostPad && lateralGap < 2.2 && !obj.used){
+        obj.used = true;
+        player.boost = clamp(player.boost + 2.3, 0, 6);
+        playerEnergy = Math.min(100, playerEnergy + 6);
+        emitter.spawn(projectX(player.x, 1), BASE_H*0.5 - 10, 'rgba(255,220,80,0.95)', 18);
+        beep(1200, 0.06, 0.09);
+      } else if(obj instanceof Cone && lateralGap < 1.8 && !obj.hit){
+        obj.hit = true;
+        // big lateral kick and speed loss
+        player.x += (player.x - obj.x) * 0.9;
+        player.boost = Math.max(0, player.boost - 1.5);
+        playerEnergy = Math.max(0, playerEnergy - 10);
+        emitter.spawn(projectX(player.x, 1), BASE_H*0.5, 'rgba(255,120,60,1)', 14);
+        beep(220, 0.08, 0.12);
+      }
+    }
+    // bots simple interactions too
+    for(const b of bots){
+      const db = obj.dist - b.y;
+      if(db > -4 && db < 6){
+        if(obj instanceof BoostPad && Math.abs(obj.x - b.x) < 1.8 && !obj.used){
+          obj.used = true;
+          b.boost = clamp(b.boost + 1.9, 0, 5);
+        }
+        if(obj instanceof Cone && Math.abs(obj.x - b.x) < 1.2 && !obj.hit){
+          obj.hit = true;
+          b.speed = Math.max(4.5, b.speed - 2.0);
+        }
+      }
+    }
+  }
+}
+
+// ---------- visual particles (small) ----------
+class Emitter {
+  constructor(){ this.p = []; }
+  spawn(x,y,color,n=12){
+    for(let i=0;i<n;i++){
+      this.p.push({
+        x:x + rand(-12,12), y:y + rand(-6,6),
+        vx:rand(-1.4,1.4), vy:rand(-2.6,-0.6),
+        life: rand(30,90), r:rand(1.2,4.2), c: color
+      });
+    }
+  }
+  update(){
+    for(const p of this.p){
+      p.x += p.vx; p.y += p.vy; p.vy += 0.08; p.life--;
+    }
+    this.p = this.p.filter(x=>x.life>0);
+  }
+  draw(ctx){
+    for(const p of this.p){
+      ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(p.x, p.y, p.r,0,Math.PI*2); ctx.fill();
+    }
+  }
+}
+const emitter = new Emitter();
+
+// ---------- main loop ----------
+function loop(ts){
+  const now = ts || performance.now();
+  const ms = now - lastTime || 16.67;
+  lastTime = now;
+  const dt = ms / 16.67; // normalized timestep
+
+  if(running){
+    // update racers with dt (use dt as multiplier)
+    for(const b of bots) b.update(dt, {});
+    player.update(dt, input);
+
+    // players interactions with objects
+    handleObjectInteractions(dt);
+
+    // update finish detection for all
+    const racers = [player, ...bots];
+    for(const r of racers){
+      if(r.finished && !finishers.includes(r)){
+        finishers.push(r);
+        beep(900 + Math.random()*400, 0.06, 0.08);
+      }
+    }
+
+    // sort ranking by y
+    const ranks = racers.slice().sort((a,b)=> b.y - a.y);
+    const pos = ranks.indexOf(player) + 1;
+    document.getElementById('position').textContent = `${pos} / ${racers.length}`;
+    // update HUD values
+    updateHUD();
+
+    // if all finished: stop
+    if(finishers.length >= racers.length){
+      running = false;
+      showFinish();
+    }
+  }
+
+  // update emitter
+  emitter.update();
+
+  // render
+  drawFrame();
+
+  if(running) requestAnimationFrame(loop);
+}
+
+// ---------- draw ----------
+function drawFrame(){
+  // clear base buffer
+  ctx.clearRect(0,0,BASE_W,BASE_H);
+
+  // background sky gradient
+  const g = ctx.createLinearGradient(0,0,0,BASE_H);
+  g.addColorStop(0, '#87CEEB'); g.addColorStop(1, '#70dba3');
+  ctx.fillStyle = g; ctx.fillRect(0,0,BASE_W,BASE_H);
+
+  // road rectangle (center)
+  const roadLeft = BASE_W/2 - TRACK_PX_HALF;
+  const roadRight = BASE_W/2 + TRACK_PX_HALF;
+  ctx.fillStyle = '#5f5f5f'; ctx.fillRect(roadLeft, 0, TRACK_PX_HALF*2, BASE_H);
+
+  // side grass
+  ctx.fillStyle = '#1f8b3a'; ctx.fillRect(0,0,roadLeft,BASE_H); ctx.fillRect(roadRight,0,BASE_W-roadRight,BASE_H);
+
+  // center dashed line perspective (vertical center)
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 3; ctx.setLineDash([18,20]);
+  ctx.beginPath(); ctx.moveTo(BASE_W/2, 0); ctx.lineTo(BASE_W/2, BASE_H); ctx.stroke(); ctx.setLineDash([]);
+
+  // draw objects and racers relative to player (render farther ones first)
+  const visible = [];
+  const allRacers = [player, ...bots];
+  for(const r of allRacers) visible.push(r);
+  for(const o of objects) visible.push(o);
+
+  // compute sort key: farthest (largest y) drawn first (back -> front).
+  visible.sort((a,b)=>{
+    const ay = (a.y !== undefined ? a.y : a.dist || 0);
+    const by = (b.y !== undefined ? b.y : b.dist || 0);
+    return (ay - player.y) - (by - player.y); // lower relative first (farther ahead drawn first)
+  });
+
+  // draw objects (boostpads & cones)
+  for(const o of objects){
+    const distAhead = o.dist - player.y;
+    if(distAhead < -40 || distAhead > VIEW_DISTANCE + 120) continue;
+    if(o instanceof BoostPad) o.draw(ctx, distAhead);
+    if(o instanceof Cone) o.draw(ctx, distAhead);
+  }
+
+  // draw finish line if visible
+  const finishDistAhead = FINISH_M - player.y;
+  if(finishDistAhead < VIEW_DISTANCE + 80){
+    const fy = projectY(finishDistAhead);
+    // draw big finish stripe
+    ctx.fillStyle = '#fff'; roundRect(ctx, roadLeft, fy - 8, TRACK_PX_HALF*2, 14, 2); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.font = 'bold 30px system-ui'; ctx.textAlign='center';
+    ctx.fillText('FINISH', BASE_W/2, fy - 14);
+  }
+
+  // draw racers (farthest first)
+  const drawOrder = [ ...bots.slice().sort((a,b)=> (b.y - a.y)), player ];
+  for(const r of drawOrder){
+    const distAhead = r.y - player.y;
+    if(distAhead < -60 || distAhead > VIEW_DISTANCE + 120) continue;
+    r.draw(ctx, distAhead);
+  }
+
+  // draw emitter particles over racers
+  emitter.draw(ctx);
+
+  // HUD (dom) updated separately
+  // scale to CSS for crispness
+}
+function updateHUD(){
+  document.getElementById('distance').textContent = Math.min(Math.round(player.y), FINISH_M);
+  document.getElementById('progress').style.width = `${clamp((player.y/FINISH_M)*100,0,100)}%`;
+  document.getElementById('boost').textContent = Math.round(player.boost*10)/10;
+  // convert speed m per tick (~per 16.67ms unit) to km/h estimate: speed (m/frame)*60*60/1000 * fps? approximate mapping:
+  // our speed values are m per tick (~16.67ms) => m/s = speed * (60/1)?? To keep simple: map to km/h by * 3.6 (assuming speed is m/s)
+  const approxMs = player.speed; // treat as m per normalized dt
+  const approxKmh = Math.round((approxMs * 3.6) * 1); // rough
+  document.getElementById('speed').textContent = approxKmh;
+}
+
+// show/hide splash and finish
+function showSplash(show){
+  document.getElementById('splash').style.display = show ? 'block' : 'none';
+  document.getElementById('finishUI').style.display = 'none';
+  document.getElementById('statusHint').textContent = show ? 'Tap Start' : 'Racing';
+}
+function showFinish(){
+  document.getElementById('finishUI').style.display = 'block';
+  document.getElementById('splash').style.display = 'none';
+  const racers = [player, ...bots].slice().sort((a,b)=> a.finishTime - b.finishTime);
+  const pos = racers.indexOf(player) + 1;
+  document.getElementById('finishTitle').textContent = `You placed ${pos}${pos===1?'st':pos===2?'nd':pos===3?'rd':'th'}!`;
+  const time = ((Math.max(...racers.map(r=>r.finishTime)) - raceStart)/1000).toFixed(2);
+  document.getElementById('finishText').textContent = `Time: ${time}s — Boost used: ${Math.round((100-playerEnergy))}`;
+}
+
+// emitter helper for events
+const eventEmitter = {
+  spawnBoost(x,y){ emitter.spawn(x,y,'rgba(255,220,80,0.95)', 18); },
+  spawnCrash(x,y){ emitter.spawn(x,y,'rgba(255,80,30,0.98)', 14); }
+};
+
+// ---------- initial & start ----------
+setupRace();
+
+// kick a tiny animation to keep canvas alive and show initial frame
+(function bootLoop(){
+  drawFrame();
+  requestAnimationFrame(bootLoop);
+})();
+
+</script>
+</body>
+</html>
